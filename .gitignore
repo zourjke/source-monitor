@@ -1,0 +1,6 @@
+data/
+*.db
+*.db-journal
+token.txt
+node_modules/
+*.log

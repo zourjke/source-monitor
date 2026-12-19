@@ -1,0 +1,1 @@
+{"description":"drpy-node 源可用性检测 + 监控面板（零依赖，Node >= 22.5）","name":"source-monitor","private":true,"scripts":{"start":"node server.js"},"type":"module","version":"1.0.0"}

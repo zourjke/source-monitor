@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>源监控 · Source Monitor</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --text:#fff;--muted:rgba(255,255,255,.62);--faint:rgba(255,255,255,.4);
+    --glass:rgba(255,255,255,.045);--glass2:rgba(255,255,255,.08);
+    --edge:rgba(255,255,255,.28);--green:#34e07a;--yellow:#ffc94d;--red:#ff5d5d;--blue:#4da3ff;
+  }
+  html,body{min-height:100%}
+  body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);
+    background:#0a0e1a;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+  .bg{position:fixed;inset:0;z-index:-1;background:
+    radial-gradient(60% 50% at 15% 0%,rgba(59,90,246,.5),transparent 70%),
+    radial-gradient(55% 45% at 90% 25%,rgba(255,122,26,.42),transparent 70%),
+    radial-gradient(70% 55% at 50% 105%,rgba(255,80,40,.38),transparent 70%),
+    linear-gradient(180deg,#0b1226,#120d18 55%,#160c10)}
+  .wrap{max-width:980px;margin:0 auto;padding:18px 14px 90px}
+  header{display:flex;align-items:center;gap:12px;padding:6px 2px 16px;flex-wrap:wrap}
+  header h1{font-size:21px;font-weight:700;letter-spacing:.5px}
+  header .sub{color:var(--muted);font-size:12.5px;width:100%}
+  .spacer{flex:1}
+  .btn{appearance:none;border:1px solid var(--edge);background:var(--glass2);color:var(--text);
+    padding:9px 16px;border-radius:999px;font-size:13.5px;cursor:pointer;backdrop-filter:blur(14px) saturate(160%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(0,0,0,.25);transition:.2s}
+  .btn:active{transform:scale(.97)}
+  .btn.primary{background:linear-gradient(135deg,#2f7bff,#1a56db);border-color:rgba(255,255,255,.35)}
+  .btn:disabled{opacity:.45;cursor:default}
+  .card{background:var(--glass);border:1px solid var(--edge);border-radius:20px;
+    backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 0 rgba(255,255,255,.08),0 12px 32px rgba(0,0,0,.28);
+    padding:16px;margin-bottom:14px;position:relative;overflow:hidden}
+  .card::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,.85),transparent)}
+  .hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+  .ring{width:118px;height:118px;flex:none;position:relative}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .ring .num b{font-size:30px;line-height:1;text-shadow:0 2px 14px rgba(0,0,0,.4)}
+  .ring .num span{font-size:11px;color:var(--muted);margin-top:4px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px;flex:1;min-width:240px}
+  .stat{background:var(--glass);border:1px solid rgba(255,255,255,.16);border-radius:16px;padding:12px 14px;
+    backdrop-filter:blur(12px);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+  .stat b{font-size:24px;display:block;line-height:1.15}
+  .stat span{font-size:12px;color:var(--muted)}
+  .g{color:var(--green)}.y{color:var(--yellow)}.r{color:var(--red)}.b{color:var(--blue)}
+  h2{font-size:15px;font-weight:650;margin-bottom:12px;display:flex;align-items:center;gap:8px}
+  h2 .hint{font-size:12px;color:var(--faint);font-weight:400}
+  .engines{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .eng{background:var(--glass);border:1px solid rgba(255,255,255,.15);border-radius:16px;padding:12px 14px}
+  .eng .t{display:flex;justify-content:space-between;font-size:13px;margin-bottom:8px}
+  .eng .t b{font-size:15px}
+  .bar{height:6px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;display:flex}
+  .bar i{display:block;height:100%}
+  .bar .pg{background:linear-gradient(90deg,#1db954,var(--green));box-shadow:0 0 10px rgba(52,224,122,.7)}
+  .bar .py{background:var(--yellow)} .bar .pr{background:var(--red)}
+  .eng .d{font-size:11.5px;color:var(--muted);margin-top:7px}
+  .progress{display:none;margin-bottom:14px}
+  .progress.on{display:block}
+  .progress .track{height:8px;border-radius:99px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:8px}
+  .progress .fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#2f7bff,#34e07a);
+    box-shadow:0 0 14px rgba(77,163,255,.8);transition:width .6s}
+  .trend{display:flex;align-items:flex-end;gap:6px;height:74px;padding-top:6px}
+  .trend .col{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}
+  .trend .col i{display:block;width:100%;max-width:34px;border-radius:7px 7px 3px 3px;
+    background:linear-gradient(180deg,rgba(52,224,122,.9),rgba(52,224,122,.35));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 0 12px rgba(52,224,122,.35)}
+  .trend .col span{font-size:10px;color:var(--faint);white-space:nowrap}
+  .changes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media(max-width:640px){.changes{grid-template-columns:1fr}}
+  .chg{font-size:13px;line-height:1.9;color:var(--muted)}
+  .chg b{color:var(--text)}
+  .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .chip{border:1px solid rgba(255,255,255,.2);background:var(--glass);color:var(--muted);
+    padding:6px 13px;border-radius:999px;font-size:13px;cursor:pointer;backdrop-filter:blur(10px)}
+  .chip.on{background:rgba(255,255,255,.88);color:#111;font-weight:600}
+  .search{flex:1;min-width:150px;border:1px solid rgba(255,255,255,.2);background:var(--glass);
+    border-radius:999px;padding:7px 15px;color:var(--text);font-size:13.5px;outline:none;backdrop-filter:blur(10px)}
+  .search::placeholder{color:var(--faint)}
+  .row{border-top:1px solid rgba(255,255,255,.1);padding:11px 2px;cursor:pointer}
+  .row:first-of-type{border-top:none}
+  .row .main{display:flex;align-items:center;gap:10px}
+  .dot{width:9px;height:9px;border-radius:99px;flex:none}
+  .dot.playable{background:var(--green);box-shadow:0 0 9px var(--green)}
+  .dot.partial{background:var(--yellow);box-shadow:0 0 9px var(--yellow)}
+  .dot.dead{background:var(--red);box-shadow:0 0 9px var(--red)}
+  .dot.unsupported{background:rgba(255,255,255,.35)}
+  .row .name{font-size:14.5px;font-weight:550;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tag{font-size:11px;color:var(--muted);border:1px solid rgba(255,255,255,.18);padding:2px 8px;border-radius:99px;flex:none}
+  .score{font-size:13px;font-weight:650;flex:none;width:38px;text-align:right}
+  .meta{font-size:11.5px;color:var(--faint);margin:3px 0 0 19px}
+  .detail{display:none;margin:10px 0 4px 19px;font-size:12.5px}
+  .row.open .detail{display:block}
+  .step{display:flex;gap:8px;padding:4.5px 0;color:var(--muted);align-items:baseline;flex-wrap:wrap}
+  .step .sn{width:38px;color:var(--text);flex:none}
+  .step .err{color:#ffb3b3}
+  .empty{color:var(--muted);font-size:13.5px;padding:18px 4px;text-align:center;line-height:1.8}
+  footer{color:var(--faint);font-size:11.5px;text-align:center;line-height:1.9;padding:8px}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="wrap">
+  <header>
+    <h1>📡 源监控</h1>
+    <div class="spacer"></div>
+    <button class="btn" id="btnQuick">快速检测</button>
+    <button class="btn primary" id="btnFull">全量检测</button>
+    <div class="sub" id="subline">加载中…</div>
+  </header>
+
+  <div class="card progress" id="progressCard">
+    <div style="display:flex;justify-content:space-between;font-size:13.5px">
+      <span id="progressText">检测中</span><span id="progressPct"></span>
+    </div>
+    <div class="track"><div class="fill" id="progressFill" style="width:0%"></div></div>
+  </div>
+
+  <div class="card hero">
+    <div class="ring">
+      <svg width="118" height="118" viewBox="0 0 118 118">
+        <circle cx="59" cy="59" r="50" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="9"/>
+        <circle id="ringArc" cx="59" cy="59" r="50" fill="none" stroke="#34e07a" stroke-width="9"
+          stroke-linecap="round" stroke-dasharray="314" stroke-dashoffset="314"
+          style="filter:drop-shadow(0 0 8px rgba(52,224,122,.8));transition:stroke-dashoffset .8s"/>
+      </svg>
+      <div class="num"><b id="healthNum">–</b><span>健康分</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="stTotal">–</b><span>在架源总数</span></div>
+      <div class="stat"><b class="g" id="stPlayable">–</b><span>可播</span></div>
+      <div class="stat"><b class="y" id="stPartial">–</b><span>半残</span></div>
+      <div class="stat"><b class="r" id="stDead">–</b><span>不可用</span></div>
+      <div class="stat"><b class="b" id="stUnchecked">–</b><span>未检测</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>引擎分布 <span class="hint">js / py / php / catvod / dr2 全覆盖</span></h2>
+    <div class="engines" id="engines"></div>
+  </div>
+
+  <div class="card" id="trendCard" style="display:none">
+    <h2>健康趋势 <span class="hint">最近检测轮次</span></h2>
+    <div class="trend" id="trend"></div>
+  </div>
+
+  <div class="card" id="changesCard" style="display:none">
+    <h2>与上一轮对比</h2>
+    <div class="changes">
+      <div class="chg" id="newlyDead"></div>
+      <div class="chg" id="recovered"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>源列表 <span class="hint" id="listHint">点一行看每步详情</span></h2>
+    <div class="filters" id="verdictFilters">
+      <button class="chip on" data-v="">全部</button>
+      <button class="chip" data-v="dead">不可用</button>
+      <button class="chip" data-v="partial">半残</button>
+      <button class="chip" data-v="playable">可播</button>
+      <button class="chip" data-v="unsupported">不支持</button>
+      <input class="search" id="q" placeholder="搜源名…">
+    </div>
+    <div class="filters" id="langFilters"></div>
+    <div id="list"><div class="empty">加载中…</div></div>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const LANG_NAME={ds:'JS 源',hipy:'Python 源',php:'PHP 源',cat:'CatVod 源',dr2:'dr2 源',unknown:'其他'};
+const STEP_NAME={home:'首页',category:'分类',detail:'详情',search:'搜索',play:'播放'};
+const VERDICT={playable:['可播','g'],partial:['半残','y'],dead:['不可用','r'],unsupported:['不支持检测','']};
+let filter={verdict:'',lang:'',q:''}, polling=null;
+
+function fmtTime(t){if(!t)return'—';const d=new Date(t),p=n=>String(n).padStart(2,'0');
+  return `${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+
+async function loadStatus(){
+  const r=await fetch('/api/status');const s=await r.json();
+  $('healthNum').textContent=s.health??'–';
+  $('ringArc').style.strokeDashoffset=314-(314*(s.health||0)/100);
+  $('ringArc').style.stroke=s.health>=70?'#34e07a':s.health>=45?'#ffc94d':'#ff5d5d';
+  $('stTotal').textContent=s.siteTotal;$('stPlayable').textContent=s.counts.playable;
+  $('stPartial').textContent=s.counts.partial;$('stDead').textContent=s.counts.dead;
+  $('stUnchecked').textContent=s.counts.unchecked;
+  const last=s.trend[s.trend.length-1];
+  $('subline').textContent=`drpy-node 在架源全链路监控 · 快速检测每 ${s.schedule.quickIntervalH} 小时 · 全量每日 ${s.schedule.fullAt}`
+    +(last?` · 上轮 ${last.mode==='full'?'全量':'快速'} ${fmtTime(last.finished_at)}`:' · 尚未检测');
+  $('foot').innerHTML=`spider 目录文件：${Object.entries(s.inventory).map(([k,v])=>`${k} ${v}`).join(' · ')}<br>检测只读，不修改任何源文件`;
+
+  $('engines').innerHTML=Object.entries(s.engines).sort((a,b)=>b[1].total-a[1].total).map(([lang,e])=>{
+    const pct=n=>e.total?Math.round(n/e.total*100):0;
+    return `<div class="eng"><div class="t"><b>${LANG_NAME[lang]||lang}</b><span>${e.total} 个</span></div>
+      <div class="bar"><i class="pg" style="width:${pct(e.playable)}%"></i><i class="py" style="width:${pct(e.partial)}%"></i><i class="pr" style="width:${pct(e.dead)}%"></i></div>
+      <div class="d"><span class="g">可播 ${e.playable}</span> · <span class="y">半残 ${e.partial}</span> · <span class="r">不可用 ${e.dead}</span></div></div>`;
+  }).join('')||'<div class="empty">暂无数据，先跑一轮检测</div>';
+
+  const langs=[...new Set(Object.keys(s.engines))];
+  $('langFilters').innerHTML='<button class="chip'+(filter.lang===''?' on':'')+'" data-l="">全部引擎</button>'
+    +langs.map(l=>`<button class="chip${filter.lang===l?' on':''}" data-l="${l}">${LANG_NAME[l]||l}</button>`).join('');
+  document.querySelectorAll('#langFilters .chip').forEach(c=>c.onclick=()=>{filter.lang=c.dataset.l;loadStatus();loadList();});
+
+  if(s.trend.length){
+    $('trendCard').style.display='';
+    $('trend').innerHTML=s.trend.map(t=>{
+      const h=t.summary?.health??0;
+      return `<div class="col" title="${t.mode==='full'?'全量':'快速'} ${fmtTime(t.finished_at)} 健康分 ${h}">
+        <i style="height:${Math.max(6,h*0.62)}px"></i><span>${h}</span></div>`;
+    }).join('');
+  }
+  const nd=s.changes.newlyDead, rc=s.changes.recovered;
+  if(nd.length||rc.length){
+    $('changesCard').style.display='';
+    $('newlyDead').innerHTML=`<b class="r">新死 ${nd.length}</b><br>`+(nd.map(x=>esc(x.name)).join('<br>')||'无');
+    $('recovered').innerHTML=`<b class="g">复活 ${rc.length}</b><br>`+(rc.map(x=>esc(x.name)).join('<br>')||'无');
+  }
+
+  const run=s.activeRun;
+  $('btnQuick').disabled=$('btnFull').disabled=!!run;
+  if(run){
+    $('progressCard').classList.add('on');
+    const pct=run.total?Math.round(run.done/run.total*100):0;
+    $('progressText').textContent=`${run.mode==='full'?'全量':'快速'}检测中 ${run.done}/${run.total}`;
+    $('progressPct').textContent=pct+'%';
+    $('progressFill').style.width=pct+'%';
+    if(!polling)polling=setInterval(()=>{loadStatus();loadList();},5000);
+  }else{
+    $('progressCard').classList.remove('on');
+    if(polling){clearInterval(polling);polling=null;loadList();}
+  }
+}
+
+async function loadList(){
+  const p=new URLSearchParams({verdict:filter.verdict,lang:filter.lang,q:filter.q});
+  const r=await fetch('/api/sources?'+p);const {sources}=await r.json();
+  $('listHint').textContent=`共 ${sources.length} 个 · 点一行看每步详情`;
+  if(!sources.length){$('list').innerHTML='<div class="empty">没有符合条件的源。<br>如果还没检测过，点右上角「快速检测」跑第一轮。</div>';return;}
+  $('list').innerHTML=sources.map(s=>{
+    const [vname,vcls]=VERDICT[s.verdict]||['未检测',''];
+    const steps=s.steps?Object.entries(s.steps).map(([k,st])=>{
+      const icon=st.ok===null?'<span style="color:var(--faint)">—</span>':st.ok?'<span class="g">✓</span>':'<span class="r">✗</span>';
+      const extra=[st.items?st.items+' 项':'',st.costMs?st.costMs+'ms':'',st.note||''].filter(Boolean).join(' · ');
+      return `<div class="step"><span class="sn">${STEP_NAME[k]||k}</span>${icon}<span>${extra}</span>${st.error?`<span class="err">${esc(st.error)}</span>`:''}</div>`;
+    }).join(''):'';
+    return `<div class="row" onclick="this.classList.toggle('open')">
+      <div class="main"><span class="dot ${s.verdict||''}"></span>
+        <span class="name">${esc(s.name)}</span>
+        <span class="tag">${LANG_NAME[s.lang]||s.lang}</span>
+        ${s.kind?`<span class="tag">${esc(s.kind)}</span>`:''}
+        <span class="score ${vcls}">${s.score??'–'}</span></div>
+      <div class="meta">${vname} · 检测于 ${fmtTime(s.last_checked)}${s.consec_fail>1?` · 连续失败 ${s.consec_fail} 轮`:''}${s.cost_ms?` · 耗时 ${(s.cost_ms/1000).toFixed(1)}s`:''}</div>
+      <div class="detail">${steps}</div></div>`;
+  }).join('');
+}
+
+async function startRun(mode){
+  const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});
+  if(r.status===409)alert('已有检测在运行');
+  loadStatus();
+}
+$('btnQuick').onclick=()=>startRun('quick');
+$('btnFull').onclick=()=>{if(confirm('全量检测走首页→分类→详情→搜索→播放全链路，424 个源大约需要 10 分钟左右，期间面板可正常看进度。开始吗？'))startRun('full');};
+document.querySelectorAll('#verdictFilters .chip').forEach(c=>c.onclick=()=>{
+  document.querySelectorAll('#verdictFilters .chip').forEach(x=>x.classList.remove('on'));
+  c.classList.add('on');filter.verdict=c.dataset.v;loadList();
+});
+let qTimer;$('q').oninput=e=>{clearTimeout(qTimer);qTimer=setTimeout(()=>{filter.q=e.target.value.trim();loadList();},300);};
+
+loadStatus();loadList();
+</script>
+</body>
+</html>
