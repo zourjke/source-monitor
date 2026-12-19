@@ -193,7 +193,7 @@ async function loadStatus(){
   $('stPartial').textContent=s.counts.partial;$('stDead').textContent=s.counts.dead;
   $('stUnchecked').textContent=s.counts.unchecked;
   const last=s.trend[s.trend.length-1];
-  $('subline').textContent=`drpy-node 在架源全链路监控 · 快速检测每 ${s.schedule.quickIntervalH} 小时 · 全量每日 ${s.schedule.fullAt}`
+  $('subline').textContent=`drpy-node 在架源全链路监控 · ${s.schedule.quickIntervalH>0?`快速检测每 ${s.schedule.quickIntervalH} 小时 · `:''}全量检测每日 ${s.schedule.fullAt}`
     +(last?` · 上轮 ${last.mode==='full'?'全量':'快速'} ${fmtTime(last.finished_at)}`:' · 尚未检测');
   $('foot').innerHTML=`spider 目录文件：${Object.entries(s.inventory).map(([k,v])=>`${k} ${v}`).join(' · ')}<br>检测只读，不修改任何源文件`;
 

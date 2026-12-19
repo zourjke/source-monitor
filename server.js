@@ -23,7 +23,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 const CONCURRENCY = Number(process.env.CONCURRENCY || 4);
 const STEP_TIMEOUT = Number(process.env.STEP_TIMEOUT_MS || 25000);
 const RETRY_TIMEOUT = Number(process.env.RETRY_TIMEOUT_MS || 45000);
-const QUICK_INTERVAL_H = Number(process.env.QUICK_INTERVAL_H || 6);
+const QUICK_INTERVAL_H = Number(process.env.QUICK_INTERVAL_H || 0); // 0=关闭定时快速检测，仅每日全量
 const FULL_HOUR = Number(process.env.FULL_HOUR || 3);      // 每日全量检测时刻（本地时间）
 const FULL_MINUTE = Number(process.env.FULL_MINUTE || 30);
 
@@ -319,7 +319,7 @@ async function runCheck(mode, trigger, opts = {}) {
   }
 }
 
-// ---------- 调度：快速每 N 小时 / 全量每日凌晨 ----------
+// ---------- 调度：全量每日凌晨（快速定时默认关闭，QUICK_INTERVAL_H>0 才启用） ----------
 function lastRunAt(mode) {
   const row = db.prepare(`SELECT MAX(started_at) AS t FROM runs WHERE mode=? AND status='done'`).get(mode);
   return row?.t || 0;
@@ -329,7 +329,7 @@ setInterval(() => {
   const now = new Date();
   if (now.getHours() === FULL_HOUR && now.getMinutes() === FULL_MINUTE && Date.now() - lastRunAt('full') > 20 * 3600e3) {
     runCheck('full', 'schedule').catch(e => console.error(e));
-  } else if (Date.now() - lastRunAt('quick') > QUICK_INTERVAL_H * 3600e3 && Date.now() - lastRunAt('full') > QUICK_INTERVAL_H * 3600e3) {
+  } else if (QUICK_INTERVAL_H > 0 && Date.now() - lastRunAt('quick') > QUICK_INTERVAL_H * 3600e3 && Date.now() - lastRunAt('full') > QUICK_INTERVAL_H * 3600e3) {
     runCheck('quick', 'schedule').catch(e => console.error(e));
   }
 }, 60e3);
