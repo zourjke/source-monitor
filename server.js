@@ -324,10 +324,17 @@ function lastRunAt(mode) {
   const row = db.prepare(`SELECT MAX(started_at) AS t FROM runs WHERE mode=? AND status='done'`).get(mode);
   return row?.t || 0;
 }
+// 今日是否已跑过全覆盖 full（子集重测 total 远小于在架源数，不计入，避免吞掉次晨定时轮次）
+function fullCoveredToday() {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const minTotal = Math.floor(loadSites().length * 0.9);
+  const row = db.prepare(`SELECT COUNT(*) AS c FROM runs WHERE mode='full' AND status='done' AND started_at>=? AND total>=?`).get(start.getTime(), minTotal);
+  return row.c > 0;
+}
 setInterval(() => {
   if (activeRun) return;
   const now = new Date();
-  if (now.getHours() === FULL_HOUR && now.getMinutes() === FULL_MINUTE && Date.now() - lastRunAt('full') > 20 * 3600e3) {
+  if (now.getHours() === FULL_HOUR && now.getMinutes() >= FULL_MINUTE && now.getMinutes() < FULL_MINUTE + 10 && !fullCoveredToday()) {
     runCheck('full', 'schedule').catch(e => console.error(e));
   } else if (QUICK_INTERVAL_H > 0 && Date.now() - lastRunAt('quick') > QUICK_INTERVAL_H * 3600e3 && Date.now() - lastRunAt('full') > QUICK_INTERVAL_H * 3600e3) {
     runCheck('quick', 'schedule').catch(e => console.error(e));
