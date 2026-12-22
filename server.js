@@ -472,7 +472,9 @@ async function refreshDrpyConfig() {
       if (pwd) break;
     }
     const u = new URL('/config/1', DRPY_BASE);
-    u.searchParams.set('sub', 'all'); u.searchParams.set('healthy', '0');
+    // 与用户订阅一致用 healthy=1 生成 index.json；healthy=0 是全源检测模式，
+    // 会把被健康过滤掉的源也写进 index.json（实测 424→497），不要用
+    u.searchParams.set('sub', 'all'); u.searchParams.set('healthy', '1');
     if (pwd) u.searchParams.set('pwd', pwd);
     const r = await fetch(u, { signal: AbortSignal.timeout(30000) });
     await r.text();
