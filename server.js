@@ -201,6 +201,36 @@ async function checkPlayMedia(playJson) {
   }
 }
 
+// 搜索判定：依次试 分类真实片名 / 类型词 / 通用词，任一命中即通过。
+// 实测单固定词（如斗罗大陆）会误判动漫、盘搜、短剧等源搜索不可用。
+function cleanTitle(t) {
+  return String(t || '')
+    .replace(/\[.*?\]/g, '').replace(/\(.*?\)/g, '').replace(/（.*?）/g, '').replace(/【.*?】/g, '')
+    .split(/[：:·\-—]/)[0].replace(/第.+?[集季部]/g, '').trim().slice(0, 8);
+}
+async function checkSearch(site, cateItems, firstTimeout = STEP_TIMEOUT) {
+  const candidates = [];
+  const title = cleanTitle(cateItems?.[0]?.vod_name);
+  if (title.length >= 2) candidates.push(title);
+  candidates.push(SEARCH_WORD[site.kind] || '斗罗大陆', '海贼王', '爱');
+  const words = [...new Set(candidates)].slice(0, 4);
+  let last = null, totalCost = 0;
+  for (let i = 0; i < words.length; i++) {
+    const sea = await fetchJson(buildUrl(site, { wd: words[i] }), i === 0 ? firstTimeout : 12000);
+    totalCost += sea.costMs;
+    const items = validItems(sea.json?.list);
+    last = { ok: sea.ok && items.length > 0, costMs: totalCost, items: items.length, wd: words[i], error: sea.ok ? (items.length ? '' : '搜索无结果') : sea.error };
+    if (last.ok) return last;
+  }
+  // 上游搜索本身抖动（同一词一会儿 0 条一会儿有结果），全失败后再隔一会儿重试首选词
+  await new Promise(r => setTimeout(r, 1500));
+  const retry = await fetchJson(buildUrl(site, { wd: words[0] }), firstTimeout);
+  const items = validItems(retry.json?.list);
+  if (retry.ok && items.length) return { ok: true, costMs: totalCost + retry.costMs, items: items.length, wd: words[0], error: '' };
+  last.error = `试了${words.length}个词(${words.join('/')})均无结果`;
+  return last;
+}
+
 async function checkSource(site, mode) {
   const t0 = Date.now();
   const steps = {};
@@ -248,12 +278,10 @@ async function checkSource(site, mode) {
       };
     } else steps.detail = { ok: false, costMs: 0, items: 0, playable: false, error: '分类无数据,跳过' };
 
-    // 4 搜索
+    // 4 搜索（多关键词链：分类真实片名→类型词→通用词，任一命中即通过；
+    // 单关键词无结果≠搜索不可用，动漫/盘搜等源常搜不到固定词）
     if (site.searchable) {
-      const wd = SEARCH_WORD[site.kind] || '斗罗大陆';
-      const sea = await fetchJson(buildUrl(site, { wd }));
-      const items = validItems(sea.json?.list);
-      steps.search = { ok: sea.ok && items.length > 0, costMs: sea.costMs, items: items.length, error: sea.ok ? (items.length ? '' : '搜索无结果') : sea.error };
+      steps.search = await checkSearch(site, cateItems);
     } else steps.search = { ok: null, costMs: 0, items: 0, error: '源不支持搜索' };
 
     // 5 播放（detail 第一集，play+flag 协议；再验媒体）
@@ -287,10 +315,7 @@ async function checkSource(site, mode) {
 
   // 快速模式下首页+分类都失败时，用搜索做最后的存活探针（首页挂但搜索活≠死源）
   if (!full && !steps.home.ok && !steps.category.ok && site.searchable) {
-    const wd = SEARCH_WORD[site.kind] || '斗罗大陆';
-    const sea = await fetchJson(buildUrl(site, { wd }), RETRY_TIMEOUT);
-    const items = validItems(sea.json?.list);
-    steps.search = { ok: sea.ok && items.length > 0, costMs: sea.costMs, items: items.length, error: sea.ok ? (items.length ? '' : '搜索无结果') : sea.error };
+    steps.search = await checkSearch(site, cateItems, RETRY_TIMEOUT);
   }
 
   let verdict;
