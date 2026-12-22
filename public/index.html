@@ -168,7 +168,21 @@
       <input class="search" id="q" placeholder="搜源名…">
     </div>
     <div class="filters" id="langFilters"></div>
+    <div class="filters" id="recycleBar" style="display:none;align-items:center">
+      <button class="chip" id="btnSelectDead">全选当前不可用</button>
+      <button class="btn" id="btnRecycle" disabled>移入回收站</button>
+      <span class="hint" id="recycleHint">勾选不可用源后移入对应回收站文件夹，可随时还原</span>
+    </div>
     <div id="list"><div class="empty">加载中…</div></div>
+  </div>
+
+  <div class="card" id="recycleCard">
+    <h2>回收站 <span class="hint" id="recycleCount">加载中…</span></h2>
+    <div class="filters" style="align-items:center">
+      <button class="btn" id="btnRestore" disabled>还原勾选</button>
+      <span class="hint">py→py_bad · JS→js_bad · PHP→php_bad · CatVod→cat_bad · dr2→js_dr2_old</span>
+    </div>
+    <div id="recycleList"><div class="empty">加载中…</div></div>
   </div>
 
   <footer id="foot"></footer>
@@ -179,6 +193,8 @@ const LANG_NAME={ds:'JS 源',hipy:'Python 源',php:'PHP 源',cat:'CatVod 源',dr
 const STEP_NAME={home:'首页',category:'分类',detail:'详情',search:'搜索',play:'播放'};
 const VERDICT={playable:['可播','g'],partial:['半残','y'],dead:['不可用','r'],unsupported:['不支持检测','']};
 let filter={verdict:'',lang:'',q:''}, polling=null;
+const selectedDead=new Set(), selectedBin=new Set();
+let currentDeadKeys=[];
 
 function fmtTime(t){if(!t)return'—';const d=new Date(t),p=n=>String(n).padStart(2,'0');
   return `${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;}
@@ -195,7 +211,7 @@ async function loadStatus(){
   const last=s.trend[s.trend.length-1];
   $('subline').textContent=`drpy-node 在架源全链路监控 · ${s.schedule.quickIntervalH>0?`快速检测每 ${s.schedule.quickIntervalH} 小时 · `:''}全量检测每日 ${s.schedule.fullAt}`
     +(last?` · 上轮 ${last.mode==='full'?'全量':'快速'} ${fmtTime(last.finished_at)}`:' · 尚未检测');
-  $('foot').innerHTML=`spider 目录文件：${Object.entries(s.inventory).map(([k,v])=>`${k} ${v}`).join(' · ')}<br>检测只读，不修改任何源文件`;
+  $('foot').innerHTML=`spider 目录文件：${Object.entries(s.inventory).map(([k,v])=>`${k} ${v}`).join(' · ')}<br>检测只读；移入回收站只移动你勾选的不可用源脚本，可随时还原`;
 
   $('engines').innerHTML=Object.entries(s.engines).sort((a,b)=>b[1].total-a[1].total).map(([lang,e])=>{
     const pct=n=>e.total?Math.round(n/e.total*100):0;
@@ -207,7 +223,7 @@ async function loadStatus(){
   const langs=[...new Set(Object.keys(s.engines))];
   $('langFilters').innerHTML='<button class="chip'+(filter.lang===''?' on':'')+'" data-l="">全部引擎</button>'
     +langs.map(l=>`<button class="chip${filter.lang===l?' on':''}" data-l="${l}">${LANG_NAME[l]||l}</button>`).join('');
-  document.querySelectorAll('#langFilters .chip').forEach(c=>c.onclick=()=>{filter.lang=c.dataset.l;loadStatus();loadList();});
+  document.querySelectorAll('#langFilters .chip').forEach(c=>c.onclick=()=>{filter.lang=c.dataset.l;loadStatus();loadList();loadRecycle();});
 
   if(s.trend.length){
     $('trendCard').style.display='';
@@ -243,6 +259,9 @@ async function loadList(){
   const p=new URLSearchParams({verdict:filter.verdict,lang:filter.lang,q:filter.q});
   const r=await fetch('/api/sources?'+p);const {sources}=await r.json();
   $('listHint').textContent=`共 ${sources.length} 个 · 点一行看每步详情`;
+  currentDeadKeys=sources.filter(s=>s.verdict==='dead'&&s.file).map(s=>s.site_key);
+  $('recycleBar').style.display=currentDeadKeys.length?'flex':'none';
+  updateRecycleBtn();
   if(!sources.length){$('list').innerHTML='<div class="empty">没有符合条件的源。<br>如果还没检测过，点右上角「快速检测」跑第一轮。</div>';return;}
   $('list').innerHTML=sources.map(s=>{
     const [vname,vcls]=VERDICT[s.verdict]||['未检测',''];
@@ -252,7 +271,7 @@ async function loadList(){
       return `<div class="step"><span class="sn">${STEP_NAME[k]||k}</span>${icon}<span>${extra}</span>${st.error?`<span class="err">${esc(st.error)}</span>`:''}</div>`;
     }).join(''):'';
     return `<div class="row" onclick="this.classList.toggle('open')">
-      <div class="main"><span class="dot ${s.verdict||''}"></span>
+      <div class="main">${s.verdict==='dead'&&s.file?`<input type="checkbox" class="deadCheck" data-key="${esc(s.site_key)}" ${selectedDead.has(s.site_key)?'checked':''} onclick="event.stopPropagation()" title="勾选后可移入 ${esc(s.bad||'回收站')}">`:''}<span class="dot ${s.verdict||''}"></span>
         <span class="name">${esc(s.name)}</span>
         <span class="tag">${LANG_NAME[s.lang]||s.lang}</span>
         ${s.kind?`<span class="tag">${esc(s.kind)}</span>`:''}
@@ -260,7 +279,64 @@ async function loadList(){
       <div class="meta">${vname} · 检测于 ${fmtTime(s.last_checked)}${s.consec_fail>1?` · 连续失败 ${s.consec_fail} 轮`:''}${s.cost_ms?` · 耗时 ${(s.cost_ms/1000).toFixed(1)}s`:''}</div>
       <div class="detail">${steps}</div></div>`;
   }).join('');
+  document.querySelectorAll('.deadCheck').forEach(c=>c.onchange=()=>{
+    c.checked?selectedDead.add(c.dataset.key):selectedDead.delete(c.dataset.key);
+    updateRecycleBtn();
+  });
 }
+
+function updateRecycleBtn(){
+  $('btnRecycle').disabled=!selectedDead.size;
+  $('btnRecycle').textContent=selectedDead.size?`移入回收站（${selectedDead.size}）`:'移入回收站';
+  $('btnRestore').disabled=!selectedBin.size;
+  $('btnRestore').textContent=selectedBin.size?`还原勾选（${selectedBin.size}）`:'还原勾选';
+}
+
+async function loadRecycle(){
+  const r=await fetch('/api/recycle');const {items}=await r.json();
+  $('recycleCount').textContent=`共 ${items.length} 个脚本`;
+  if(!items.length){$('recycleList').innerHTML='<div class="empty">回收站是空的</div>';return;}
+  $('recycleList').innerHTML=items.map(it=>`
+    <div class="row"><div class="main">
+      <input type="checkbox" class="binCheck" data-lang="${esc(it.lang)}" data-file="${esc(it.file)}" ${selectedBin.has(it.lang+'|'+it.file)?'checked':''}>
+      <span class="name">${esc(it.file)}</span>
+      <span class="tag">${LANG_NAME[it.lang]||it.lang}</span>
+      <span class="tag">${esc(it.bad)}</span></div>
+      <div class="meta">${(it.size/1024).toFixed(1)} KB · 移入/修改于 ${fmtTime(it.mtime)} · 还原回 ${esc(it.dir)}</div></div>`).join('');
+  document.querySelectorAll('.binCheck').forEach(c=>c.onchange=()=>{
+    const id=c.dataset.lang+'|'+c.dataset.file;
+    c.checked?selectedBin.add(id):selectedBin.delete(id);
+    updateRecycleBtn();
+  });
+  updateRecycleBtn();
+}
+
+$('btnSelectDead').onclick=()=>{
+  const all=currentDeadKeys.every(k=>selectedDead.has(k));
+  currentDeadKeys.forEach(k=>all?selectedDead.delete(k):selectedDead.add(k));
+  loadList();
+};
+$('btnRecycle').onclick=async()=>{
+  if(!confirm(`把勾选的 ${selectedDead.size} 个不可用源脚本移入各自的回收站文件夹？\n移入后它们会从在架清单消失、不再参与检测，可在回收站随时还原。`))return;
+  const r=await fetch('/api/recycle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({keys:[...selectedDead]})});
+  const j=await r.json();
+  if(j.error){alert(j.error);return;}
+  const failed=j.results.filter(x=>!x.ok);
+  alert(`已移入 ${j.moved} 个${failed.length?`，${failed.length} 个未移动：\n`+failed.map(x=>`${x.name||x.key}：${x.error}`).join('\n'):''}`);
+  selectedDead.clear();
+  loadStatus();loadList();loadRecycle();
+};
+$('btnRestore').onclick=async()=>{
+  const items=[...selectedBin].map(id=>{const [lang,...rest]=id.split('|');return{lang,file:rest.join('|')};});
+  if(!confirm(`还原勾选的 ${items.length} 个脚本回原目录？还原后它们会重新出现在在架清单。`))return;
+  const r=await fetch('/api/recycle/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items})});
+  const j=await r.json();
+  if(j.error){alert(j.error);return;}
+  const failed=j.results.filter(x=>!x.ok);
+  alert(`已还原 ${j.moved} 个${failed.length?`，${failed.length} 个失败：\n`+failed.map(x=>`${x.file}：${x.error}`).join('\n'):''}`);
+  selectedBin.clear();
+  loadStatus();loadList();loadRecycle();
+};
 
 async function startRun(mode){
   const r=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});
@@ -275,7 +351,7 @@ document.querySelectorAll('#verdictFilters .chip').forEach(c=>c.onclick=()=>{
 });
 let qTimer;$('q').oninput=e=>{clearTimeout(qTimer);qTimer=setTimeout(()=>{filter.q=e.target.value.trim();loadList();},300);};
 
-loadStatus();loadList();
+loadStatus();loadList();loadRecycle();
 </script>
 </body>
 </html>

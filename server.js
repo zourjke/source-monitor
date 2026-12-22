@@ -63,7 +63,40 @@ CREATE TABLE IF NOT EXISTS sources(
   prev_verdict TEXT, cost_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_results_key ON results(site_key, run_id DESC);
+CREATE TABLE IF NOT EXISTS recycle_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL, site_key TEXT, name TEXT, lang TEXT,
+  file TEXT, from_dir TEXT, to_dir TEXT, at INTEGER NOT NULL
+);
 `);
+
+// ---------- 回收站：各引擎源文件目录 <-> 回收站目录 ----------
+const ENGINE_DIRS = {
+  hipy: { dir: 'py', bad: 'py_bad', exts: ['.py'] },
+  ds: { dir: 'js', bad: 'js_bad', exts: ['.js', '.cjs', '.jss'] },
+  php: { dir: 'php', bad: 'php_bad', exts: ['.php'] },
+  cat: { dir: 'catvod', bad: 'cat_bad', exts: ['.js'] },
+  dr2: { dir: 'js_dr2', bad: 'js_dr2_old', exts: ['.js'] },
+};
+// 由源的 api/ext 推导它在 spider 下的脚本文件（与 drpy-node 生成配置的对应关系一致）
+function siteFile(site) {
+  const conf = ENGINE_DIRS[site.lang];
+  if (!conf) return null;
+  let name = null;
+  if (site.lang === 'dr2') {
+    const m = String(site.ext || '').match(/\/js\/([^?]+)/);
+    if (m) name = decodeURIComponent(m[1]).replace(/\.js$/, '');
+  } else {
+    const m = new URL(site.api).pathname.match(/\/(?:api|cat)\/(.+)$/);
+    if (m) name = decodeURIComponent(m[1]).replace(/\.js$/, '');
+  }
+  if (!name || name.includes('/') || name.includes('..')) return null;
+  for (const ext of conf.exts) {
+    const file = name + ext;
+    if (fs.existsSync(path.join(SPIDER_DIR, conf.dir, file))) return { ...conf, file };
+  }
+  return { ...conf, file: name + conf.exts[0], missing: true };
+}
 
 // ---------- 源清单 ----------
 function loadSites() {
@@ -89,11 +122,22 @@ function loadSites() {
       api.searchParams.set('do', 'cat');
       if (pwd) api.searchParams.set('pwd', pwd);
     }
-    sites.push({
-      key: s.key, name: s.name || s.key, lang: s.lang || 'unknown',
+    // lang 缺失时按 api 路径/ key 前缀推断（catvod 壳端文件、drpyS 模板源）
+    let lang = s.lang || 'unknown';
+    if (lang === 'unknown') {
+      if (api.searchParams.get('do') === 'cat' || String(s.key).startsWith('catvod_')) lang = 'cat';
+      else if (String(s.key).startsWith('drpyS_')) lang = 'ds';
+      else if (String(s.key).startsWith('drpy2_')) lang = 'dr2';
+    }
+    const site = {
+      key: s.key, name: s.name || s.key, lang,
       kind: s['类型'] || '', searchable: s.searchable ? 1 : 0,
       ext: s.ext || '', api: api.toString(),
-    });
+    };
+    // 已移入回收站的源：index.json 可能还没刷新，先按文件实际位置过滤，面板立即反映
+    const sf = siteFile(site);
+    if (sf && sf.missing && fs.existsSync(path.join(SPIDER_DIR, sf.bad, sf.file))) continue;
+    sites.push(site);
   }
   return sites;
 }
@@ -341,6 +385,101 @@ setInterval(() => {
   }
 }, 60e3);
 
+// ---------- 回收站操作 ----------
+function recycleList() {
+  const out = [];
+  for (const [lang, conf] of Object.entries(ENGINE_DIRS)) {
+    const badPath = path.join(SPIDER_DIR, conf.bad);
+    let files = [];
+    try { files = fs.readdirSync(badPath); } catch { continue; }
+    for (const file of files) {
+      const p = path.join(badPath, file);
+      let st; try { st = fs.statSync(p); } catch { continue; }
+      if (!st.isFile()) continue;
+      out.push({ lang, file, dir: conf.dir, bad: conf.bad, size: st.size, mtime: Math.round(st.mtimeMs) });
+    }
+  }
+  out.sort((a, b) => b.mtime - a.mtime);
+  return out;
+}
+
+function moveFile(src, dst) {
+  // 同名冲突时加时间戳后缀，绝不覆盖已有文件
+  let target = dst;
+  if (fs.existsSync(target)) {
+    const ext = path.extname(dst);
+    target = dst.slice(0, -ext.length) + '.' + new Date().toISOString().replace(/[:.]/g, '-') + ext;
+  }
+  fs.renameSync(src, target);
+  return path.basename(target);
+}
+
+// 移入回收站：只允许当前判定为不可用(dead)的源，由用户在面板勾选决定
+function recycleMove(keys) {
+  const sites = loadSites();
+  const byKey = new Map(sites.map(s => [s.key, s]));
+  // 同一脚本文件被多个源共用（如模板源）时禁止移动，避免误伤其它源
+  const fileUsers = new Map();
+  for (const s of sites) {
+    const sf = siteFile(s);
+    if (sf) { const id = sf.dir + '/' + sf.file; fileUsers.set(id, (fileUsers.get(id) || 0) + 1); }
+  }
+  const results = [];
+  for (const key of keys) {
+    const site = byKey.get(key);
+    if (!site) { results.push({ key, ok: false, error: '源不在在架清单' }); continue; }
+    const row = db.prepare(`SELECT verdict FROM sources WHERE site_key=?`).get(key);
+    if (row?.verdict !== 'dead') { results.push({ key, name: site.name, ok: false, error: '当前判定不是不可用，未移动' }); continue; }
+    const sf = siteFile(site);
+    if (!sf || sf.missing) { results.push({ key, name: site.name, ok: false, error: '找不到对应脚本文件' }); continue; }
+    if (fileUsers.get(sf.dir + '/' + sf.file) > 1) { results.push({ key, name: site.name, ok: false, error: '该脚本被多个源共用（模板），未移动' }); continue; }
+    try {
+      fs.mkdirSync(path.join(SPIDER_DIR, sf.bad), { recursive: true });
+      const landed = moveFile(path.join(SPIDER_DIR, sf.dir, sf.file), path.join(SPIDER_DIR, sf.bad, sf.file));
+      db.prepare(`INSERT INTO recycle_log(action,site_key,name,lang,file,from_dir,to_dir,at) VALUES('recycle',?,?,?,?,?,?,?)`)
+        .run(key, site.name, site.lang, landed, sf.dir, sf.bad, Date.now());
+      results.push({ key, name: site.name, lang: site.lang, ok: true, file: landed, to: sf.bad });
+    } catch (e) { results.push({ key, name: site.name, ok: false, error: e.message }); }
+  }
+  return results;
+}
+
+function recycleRestore(items) {
+  const results = [];
+  for (const { lang, file } of items) {
+    const conf = ENGINE_DIRS[lang];
+    const base = path.basename(String(file || ''));
+    if (!conf || !base || base !== file) { results.push({ lang, file, ok: false, error: '参数不合法' }); continue; }
+    const src = path.join(SPIDER_DIR, conf.bad, base);
+    if (!fs.existsSync(src)) { results.push({ lang, file: base, ok: false, error: '回收站里没有这个文件' }); continue; }
+    try {
+      const landed = moveFile(src, path.join(SPIDER_DIR, conf.dir, base));
+      db.prepare(`INSERT INTO recycle_log(action,site_key,name,lang,file,from_dir,to_dir,at) VALUES('restore',NULL,NULL,?,?,?,?,?)`)
+        .run(lang, landed, conf.bad, conf.dir, Date.now());
+      results.push({ lang, file: landed, ok: true, to: conf.dir });
+    } catch (e) { results.push({ lang, file: base, ok: false, error: e.message }); }
+  }
+  return results;
+}
+
+// 移动后请 drpy-node 重新生成配置（index.json），播放器订阅随之更新；失败不阻塞，面板按文件位置过滤兜底
+async function refreshDrpyConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(INDEX_JSON, 'utf8'));
+    let pwd = '';
+    for (const s of raw.sites || []) {
+      try { pwd = new URL(s.api).searchParams.get('pwd') || pwd; } catch { /* ignore */ }
+      if (pwd) break;
+    }
+    const u = new URL('/config/1', DRPY_BASE);
+    u.searchParams.set('sub', 'all'); u.searchParams.set('healthy', '0');
+    if (pwd) u.searchParams.set('pwd', pwd);
+    const r = await fetch(u, { signal: AbortSignal.timeout(30000) });
+    await r.text();
+    return r.ok;
+  } catch { return false; }
+}
+
 // ---------- HTTP 服务 ----------
 function authed(req, url) {
   if (url.searchParams.get('token') === TOKEN) return true;
@@ -356,7 +495,12 @@ function sendJson(res, obj, code = 200) {
 }
 
 function statusPayload() {
-  const sources = db.prepare(`SELECT * FROM sources`).all();
+  let sources = db.prepare(`SELECT * FROM sources`).all();
+  // 已移入回收站的源不再计入在架统计（index.json 未刷新时 loadSites 已按文件位置过滤）
+  try {
+    const liveKeys = new Set(loadSites().map(s => s.key));
+    sources = sources.filter(s => liveKeys.has(s.site_key));
+  } catch { /* index.json 暂不可读时用全量 */ }
   const counts = { playable: 0, partial: 0, dead: 0, unsupported: 0, unchecked: 0 };
   const engines = {};
   for (const s of sources) {
@@ -418,17 +562,41 @@ const server = http.createServer(async (req, res) => {
       const lang = url.searchParams.get('lang') || '';
       const q = (url.searchParams.get('q') || '').toLowerCase();
       let rows = db.prepare(`SELECT site_key,name,lang,kind,searchable,verdict,score,steps,last_checked,last_ok,consec_fail,prev_verdict,cost_ms FROM sources`).all();
+      try {
+        const liveKeys = new Set(loadSites().map(s => s.key));
+        rows = rows.filter(r => liveKeys.has(r.site_key));
+      } catch { /* ignore */ }
       if (verdict) rows = rows.filter(r => r.verdict === verdict);
       if (lang) rows = rows.filter(r => r.lang === lang);
       if (q) rows = rows.filter(r => r.name.toLowerCase().includes(q));
       const order = { dead: 0, partial: 1, playable: 2, unsupported: 3 };
       rows.sort((a, b) => (order[a.verdict] - order[b.verdict]) || (a.score - b.score) || a.name.localeCompare(b.name, 'zh'));
-      return sendJson(res, { sources: rows.map(r => ({ ...r, steps: r.steps ? JSON.parse(r.steps) : null })) });
+      // 附带脚本文件与回收站目录，面板据此显示「移入回收站」
+      let fileByKey = new Map();
+      try {
+        for (const s of loadSites()) { const sf = siteFile(s); if (sf && !sf.missing) fileByKey.set(s.key, { file: sf.file, dir: sf.dir, bad: sf.bad }); }
+      } catch { /* index.json 暂不可读 */ }
+      return sendJson(res, { sources: rows.map(r => ({ ...r, steps: r.steps ? JSON.parse(r.steps) : null, ...(fileByKey.get(r.site_key) || {}) })) });
     }
     if (url.pathname.startsWith('/api/source/') && url.pathname.endsWith('/history')) {
       const key = decodeURIComponent(url.pathname.slice('/api/source/'.length, -'/history'.length));
       const rows = db.prepare(`SELECT r.run_id,r.verdict,r.score,r.cost_ms,r.checked_at,ru.mode FROM results r JOIN runs ru ON ru.id=r.run_id WHERE r.site_key=? ORDER BY r.run_id DESC LIMIT 30`).all(key);
       return sendJson(res, { history: rows });
+    }
+    if (url.pathname === '/api/recycle' && req.method === 'GET') {
+      return sendJson(res, { items: recycleList(), dirs: ENGINE_DIRS });
+    }
+    if ((url.pathname === '/api/recycle' || url.pathname === '/api/recycle/restore') && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const opts = body ? JSON.parse(body) : {};
+      if (activeRun) return sendJson(res, { error: '检测运行中，稍后再移动文件' }, 409);
+      const results = url.pathname.endsWith('/restore')
+        ? recycleRestore(Array.isArray(opts.items) ? opts.items.slice(0, 200) : [])
+        : recycleMove(Array.isArray(opts.keys) ? opts.keys.slice(0, 200) : []);
+      const moved = results.filter(r => r.ok).length;
+      const configRefreshed = moved ? await refreshDrpyConfig() : false;
+      return sendJson(res, { results, moved, configRefreshed });
     }
     if (url.pathname === '/api/run' && req.method === 'POST') {
       let body = '';

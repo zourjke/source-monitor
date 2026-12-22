@@ -23,7 +23,18 @@ tvbox-lan 可播性分级，补服务端定时调度、SQLite 历史与变化对
 面板显示连续失败轮数，多轮连续失败才建议处置。
 
 - 源清单读 drpy-node 本地 `index.json`（在架源，含 ext；pwd 仅内存使用，面板永不回显）
-- 只读检测，不修改任何源文件；禁用写回、告警为二期功能
+- 检测本身只读；处置由用户在面板勾选决定（见回收站）
+
+## 回收站
+不可用源可由用户在面板勾选后移入对应引擎的回收站文件夹，随时可还原：
+`py→py_bad`、`js→js_bad`、`php→php_bad`、`catvod→cat_bad`、`js_dr2→js_dr2_old`
+（均在 `SPIDER_DIR` 下，缺失的回收站目录自动创建）。
+
+- 只允许移动当前判定为不可用（dead）的源；可播/半残源拒绝移动
+- 同一脚本被多个源共用（模板源）时拒绝移动，避免误伤
+- 同名冲突加时间戳后缀，绝不覆盖；移动/还原都记入 SQLite `recycle_log`
+- 移动后请 drpy-node 重新生成配置（index.json）；即使未刷新，
+  面板也按脚本文件实际位置过滤，移入的源立即从在架清单消失、不再参与检测
 
 ## 运行
 Node >= 22.5（用内置 node:sqlite），零第三方依赖。
@@ -47,3 +58,6 @@ pm2 start server.js --name source-monitor
 - `GET /api/sources?verdict=&lang=&q=` 源列表
 - `GET /api/source/:key/history` 单源历史
 - `POST /api/run {mode:"quick"|"full", keys?, limit?}` 手动触发
+- `GET /api/recycle` 回收站列表
+- `POST /api/recycle {keys:[...]}` 勾选的不可用源移入回收站
+- `POST /api/recycle/restore {items:[{lang,file}]}` 还原
