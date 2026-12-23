@@ -20,7 +20,7 @@ const DRPY_BASE = process.env.DRPY_BASE || 'http://127.0.0.1:5757';
 const INDEX_JSON = process.env.INDEX_JSON || '/root/drpy-node/index.json';
 const SPIDER_DIR = process.env.SPIDER_DIR || '/root/drpy-node/spider';
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
-const CONCURRENCY = Number(process.env.CONCURRENCY || 4);
+const CONCURRENCY = Number(process.env.CONCURRENCY || 3);
 const STEP_TIMEOUT = Number(process.env.STEP_TIMEOUT_MS || 25000);
 const RETRY_TIMEOUT = Number(process.env.RETRY_TIMEOUT_MS || 45000);
 const QUICK_INTERVAL_H = Number(process.env.QUICK_INTERVAL_H || 0); // 0=关闭定时快速检测，仅每日全量
@@ -213,7 +213,7 @@ async function checkSearch(site, cateItems, firstTimeout = STEP_TIMEOUT) {
   const title = cleanTitle(cateItems?.[0]?.vod_name);
   if (title.length >= 2) candidates.push(title);
   candidates.push(SEARCH_WORD[site.kind] || '斗罗大陆', '海贼王', '爱');
-  const words = [...new Set(candidates)].slice(0, 4);
+  const words = [...new Set(candidates)].slice(0, 3);
   let last = null, totalCost = 0;
   for (let i = 0; i < words.length; i++) {
     const sea = await fetchJson(buildUrl(site, { wd: words[i] }), i === 0 ? firstTimeout : 12000);
