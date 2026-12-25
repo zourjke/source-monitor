@@ -50,6 +50,12 @@ pm2 start server.js --name source-monitor
 `CONCURRENCY`(3) `STEP_TIMEOUT_MS`(25000) `RETRY_TIMEOUT_MS`(45000) `QUICK_INTERVAL_H`(0=关闭定时快速检测)
 `FULL_HOUR`(3) `FULL_MINUTE`(30) `MONITOR_TOKEN`
 
+## 定时检测
+面板「定时检测」卡片自由设置：开关、每天多个时间点（几点几分）、
+周几检测（全选=每天，只选某几天=每周），关掉则不定时检测。
+设置存 `data/schedule.json`，默认每天 03:30（FULL_HOUR/FULL_MINUTE 仅作首次默认）。
+到点后 10 分钟窗口内触发一次，同一时刻当天只跑一次。
+
 ## 访问
 首次启动在 `data/token.txt` 生成访问令牌（600 权限）。
 用 `http://NAS_IP:5780/?token=<令牌>` 打开一次，之后 Cookie 记住 90 天。
@@ -60,6 +66,7 @@ pm2 start server.js --name source-monitor
 - `GET /api/sources?verdict=&lang=&q=` 源列表
 - `GET /api/source/:key/history` 单源历史
 - `POST /api/run {mode:"quick"|"full", keys?, limit?}` 手动触发
+- `GET/POST /api/schedule {enabled, times:["03:30"], days:[0..6]}` 定时检测设置（0=周日）
 - `GET /api/recycle` 回收站列表
 - `POST /api/recycle {keys:[...]}` 勾选的不可用源移入回收站
 - `POST /api/recycle/restore {items:[{lang,file}]}` 还原

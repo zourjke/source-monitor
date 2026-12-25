@@ -388,27 +388,64 @@ async function runCheck(mode, trigger, opts = {}) {
   }
 }
 
-// ---------- 调度：全量每日凌晨（快速定时默认关闭，QUICK_INTERVAL_H>0 才启用） ----------
+// ---------- 调度：用户在面板自由设置（开关/多个时刻/周几），存 data/schedule.json ----------
+const SCHEDULE_FILE = path.join(DATA_DIR, 'schedule.json');
+const DEFAULT_SCHEDULE = {
+  enabled: true,
+  times: [`${String(FULL_HOUR).padStart(2, '0')}:${String(FULL_MINUTE).padStart(2, '0')}`],
+  days: [0, 1, 2, 3, 4, 5, 6], // 0=周日 … 6=周六，全选=每天
+};
+function validSchedule(s) {
+  if (!s || typeof s !== 'object') return null;
+  const times = [...new Set((Array.isArray(s.times) ? s.times : [])
+    .filter(t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort().slice(0, 8);
+  const days = [...new Set((Array.isArray(s.days) ? s.days : [])
+    .map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
+  if (s.enabled && (!times.length || !days.length)) return null;
+  return { enabled: !!s.enabled, times, days };
+}
+function loadSchedule() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(SCHEDULE_FILE, 'utf8'));
+    const s = validSchedule(raw);
+    if (s) return { ...s, lastFired: raw.lastFired || {} };
+  } catch { /* 无文件用默认 */ }
+  return { ...DEFAULT_SCHEDULE, lastFired: {} };
+}
+function saveSchedule(s) {
+  const cur = loadSchedule();
+  const next = { ...s, lastFired: cur.lastFired || {} };
+  fs.writeFileSync(SCHEDULE_FILE, JSON.stringify(next, null, 2));
+  return next;
+}
 function lastRunAt(mode) {
   const row = db.prepare(`SELECT MAX(started_at) AS t FROM runs WHERE mode=? AND status='done'`).get(mode);
   return row?.t || 0;
 }
-// 今日是否已跑过全覆盖 full（子集重测 total 远小于在架源数，不计入，避免吞掉次晨定时轮次）
-function fullCoveredToday() {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const minTotal = Math.floor(loadSites().length * 0.9);
-  const row = db.prepare(`SELECT COUNT(*) AS c FROM runs WHERE mode='full' AND status='done' AND started_at>=? AND total>=?`).get(start.getTime(), minTotal);
-  return row.c > 0;
-}
 setInterval(() => {
   if (activeRun) return;
+  const sched = loadSchedule();
   const now = new Date();
-  if (now.getHours() === FULL_HOUR && now.getMinutes() >= FULL_MINUTE && now.getMinutes() < FULL_MINUTE + 10 && !fullCoveredToday()) {
-    runCheck('full', 'schedule').catch(e => console.error(e));
-  } else if (QUICK_INTERVAL_H > 0 && Date.now() - lastRunAt('quick') > QUICK_INTERVAL_H * 3600e3 && Date.now() - lastRunAt('full') > QUICK_INTERVAL_H * 3600e3) {
+  if (sched.enabled && sched.days.includes(now.getDay())) {
+    const today = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+    for (const t of sched.times) {
+      const [h, m] = t.split(':').map(Number);
+      const slot = new Date(now); slot.setHours(h, m, 0, 0);
+      const diffMin = (now - slot) / 60e3;
+      const key = `${today} ${t}`;
+      // 到点后 10 分钟窗口内触发一次（服务重启/忙碌错过整点也能补上），同一时刻当天只跑一次
+      if (diffMin >= 0 && diffMin < 10 && !sched.lastFired[key]) {
+        sched.lastFired = { [key]: Date.now() };
+        fs.writeFileSync(SCHEDULE_FILE, JSON.stringify(sched, null, 2));
+        runCheck('full', 'schedule').catch(e => console.error(e));
+        return;
+      }
+    }
+  }
+  if (QUICK_INTERVAL_H > 0 && Date.now() - lastRunAt('quick') > QUICK_INTERVAL_H * 3600e3 && Date.now() - lastRunAt('full') > QUICK_INTERVAL_H * 3600e3) {
     runCheck('quick', 'schedule').catch(e => console.error(e));
   }
-}, 60e3);
+}, 30e3);
 
 // ---------- 回收站操作 ----------
 function recycleList() {
@@ -561,7 +598,7 @@ function statusPayload() {
   return {
     activeRun, counts, engines, health, siteTotal,
     inventory: spiderInventory(), trend, changes,
-    schedule: { quickIntervalH: QUICK_INTERVAL_H, fullAt: `${String(FULL_HOUR).padStart(2, '0')}:${String(FULL_MINUTE).padStart(2, '0')}` },
+    schedule: (() => { const s = loadSchedule(); return { quickIntervalH: QUICK_INTERVAL_H, enabled: s.enabled, times: s.times, days: s.days, fullAt: s.times[0] || '' }; })(),
     serverTime: Date.now(),
   };
 }
@@ -624,6 +661,18 @@ const server = http.createServer(async (req, res) => {
       const moved = results.filter(r => r.ok).length;
       const configRefreshed = moved ? await refreshDrpyConfig() : false;
       return sendJson(res, { results, moved, configRefreshed });
+    }
+    if (url.pathname === '/api/schedule' && req.method === 'GET') {
+      const s = loadSchedule();
+      return sendJson(res, { enabled: s.enabled, times: s.times, days: s.days });
+    }
+    if (url.pathname === '/api/schedule' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const s = validSchedule(body ? JSON.parse(body) : null);
+      if (!s) return sendJson(res, { error: '参数不合法：开启时至少选一个时间点和一天' }, 400);
+      saveSchedule(s);
+      return sendJson(res, { ok: true, ...s });
     }
     if (url.pathname === '/api/run' && req.method === 'POST') {
       let body = '';

@@ -185,6 +185,27 @@
     <div id="list"><div class="empty">加载中…</div></div>
   </div>
 
+  <div class="card" id="scheduleCard">
+    <h2>定时检测 <span class="hint" id="scheduleHint">加载中…</span></h2>
+    <div class="filters" style="align-items:center">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" class="binCheck" id="schedEnabled"> 开启定时全量检测
+      </label>
+    </div>
+    <div class="filters" style="align-items:center" id="schedTimes"></div>
+    <div class="filters" style="align-items:center">
+      <button class="chip" id="schedAddTime">+ 添加时间点</button>
+      <span class="hint">每天可设多个时间点，各跑一次全量</span>
+    </div>
+    <div class="filters" style="align-items:center" id="schedDays"></div>
+    <div class="filters" style="align-items:center">
+      <button class="chip" id="schedDaily">每天</button>
+      <span class="hint">全选=每天检测；只选某几天=每周那几天检测</span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="schedSave">保存定时设置</button>
+    </div>
+  </div>
+
   <div class="card" id="recycleCard">
     <h2>回收站 <span class="hint" id="recycleCount">加载中…</span></h2>
     <div class="filters" style="align-items:center">
@@ -218,7 +239,10 @@ async function loadStatus(){
   $('stPartial').textContent=s.counts.partial;$('stDead').textContent=s.counts.dead;
   $('stUnchecked').textContent=s.counts.unchecked;
   const last=s.trend[s.trend.length-1];
-  $('subline').textContent=`drpy-node 在架源全链路监控 · ${s.schedule.quickIntervalH>0?`快速检测每 ${s.schedule.quickIntervalH} 小时 · `:''}全量检测每日 ${s.schedule.fullAt}`
+  const dayNames=['日','一','二','三','四','五','六'];
+  const schedText=!s.schedule.enabled?'定时检测已关闭'
+    :`定时全量 ${s.schedule.days.length===7?'每天':'每周'+s.schedule.days.map(d=>'周'+dayNames[d]).join('、')} ${s.schedule.times.join('、')}`;
+  $('subline').textContent=`drpy-node 在架源全链路监控 · ${schedText}`
     +(last?` · 上轮 ${last.mode==='full'?'全量':'快速'} ${fmtTime(last.finished_at)}`:' · 尚未检测');
   $('foot').innerHTML=`spider 目录文件：${Object.entries(s.inventory).map(([k,v])=>`${k} ${v}`).join(' · ')}<br>检测只读；移入回收站只移动你勾选的不可用源脚本，可随时还原`;
 
@@ -360,7 +384,45 @@ document.querySelectorAll('#verdictFilters .chip').forEach(c=>c.onclick=()=>{
 });
 let qTimer;$('q').oninput=e=>{clearTimeout(qTimer);qTimer=setTimeout(()=>{filter.q=e.target.value.trim();loadList();},300);};
 
-loadStatus();loadList();loadRecycle();
+// ---------- 定时检测设置 ----------
+const DAY_LABELS=['周日','周一','周二','周三','周四','周五','周六'];
+let sched={enabled:true,times:['03:30'],days:[0,1,2,3,4,5,6]};
+function renderSchedule(){
+  $('schedEnabled').checked=sched.enabled;
+  $('schedTimes').innerHTML=sched.times.map((t,i)=>
+    `<span style="display:flex;align-items:center;gap:6px">
+       <input type="time" class="search" style="width:118px" value="${t}" data-ti="${i}">
+       ${sched.times.length>1?`<button class="chip" data-del="${i}">删除</button>`:''}
+     </span>`).join('')||'<span class="hint">还没有时间点</span>';
+  $('schedTimes').querySelectorAll('input[type=time]').forEach(inp=>inp.onchange=()=>{sched.times[+inp.dataset.ti]=inp.value;});
+  $('schedTimes').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{sched.times.splice(+b.dataset.del,1);renderSchedule();});
+  $('schedDays').innerHTML=[1,2,3,4,5,6,0].map(d=>
+    `<button class="chip${sched.days.includes(d)?' on':''}" data-day="${d}">${DAY_LABELS[d]}</button>`).join('');
+  $('schedDays').querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{
+    const d=+b.dataset.day;
+    sched.days=sched.days.includes(d)?sched.days.filter(x=>x!==d):[...sched.days,d].sort();
+    renderSchedule();
+  });
+  const hint=!sched.enabled?'已关闭，不会定时检测'
+    :`${sched.days.length===7?'每天':'每周'+sched.days.map(d=>DAY_LABELS[d]).join('、')} ${sched.times.join('、')} 各跑一次全量（北京时间）`;
+  $('scheduleHint').textContent=hint;
+}
+async function loadSchedule(){
+  try{const r=await fetch('/api/schedule');sched=await r.json();}catch(e){}
+  renderSchedule();
+}
+$('schedEnabled').onchange=e=>{sched.enabled=e.target.checked;renderSchedule();};
+$('schedAddTime').onclick=()=>{if(sched.times.length<8){sched.times.push('12:00');renderSchedule();}};
+$('schedDaily').onclick=()=>{sched.days=[0,1,2,3,4,5,6];renderSchedule();};
+$('schedSave').onclick=async()=>{
+  const r=await fetch('/api/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sched)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok){alert(j.error||'保存失败');return;}
+  sched={enabled:j.enabled,times:j.times,days:j.days};renderSchedule();loadStatus();
+  alert('定时设置已保存');
+};
+
+loadStatus();loadList();loadRecycle();loadSchedule();
 </script>
 </body>
 </html>
