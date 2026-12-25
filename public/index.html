@@ -122,6 +122,13 @@
     <div class="sub" id="subline">加载中…</div>
   </header>
 
+  <nav class="filters" id="pageNav" style="position:sticky;top:8px;z-index:5">
+    <button class="chip on" data-page="overview">总览</button>
+    <button class="chip" data-page="sources">源列表</button>
+    <button class="chip" data-page="schedule">定时检测</button>
+    <button class="chip" data-page="recycle">回收站</button>
+  </nav>
+
   <div class="card progress" id="progressCard">
     <div style="display:flex;justify-content:space-between;font-size:13.5px">
       <span id="progressText">检测中</span><span id="progressPct"></span>
@@ -129,6 +136,7 @@
     <div class="track"><div class="fill" id="progressFill" style="width:0%"></div></div>
   </div>
 
+  <section data-page-panel="overview">
   <div class="card hero">
     <div class="ring">
       <svg width="118" height="118" viewBox="0 0 118 118">
@@ -166,6 +174,8 @@
     </div>
   </div>
 
+  </section>
+  <section data-page-panel="sources" style="display:none">
   <div class="card">
     <h2>源列表 <span class="hint" id="listHint">点一行看每步详情</span></h2>
     <div class="filters" id="verdictFilters">
@@ -186,6 +196,8 @@
     <div class="filters" id="listPager" style="align-items:center;justify-content:center"></div>
   </div>
 
+  </section>
+  <section data-page-panel="schedule" style="display:none">
   <div class="card" id="scheduleCard">
     <h2>定时检测 <span class="hint" id="scheduleHint">加载中…</span></h2>
     <div class="filters" style="align-items:center">
@@ -207,6 +219,8 @@
     </div>
   </div>
 
+  </section>
+  <section data-page-panel="recycle" style="display:none">
   <div class="card" id="recycleCard">
     <h2>回收站 <span class="hint" id="recycleCount">加载中…</span></h2>
     <div class="filters" style="align-items:center">
@@ -217,6 +231,7 @@
     <div class="filters" id="binPager" style="align-items:center;justify-content:center"></div>
   </div>
 
+  </section>
   <footer id="foot"></footer>
 </div>
 <script>
@@ -457,6 +472,11 @@ $('schedSave').onclick=async()=>{
   alert('定时设置已保存');
 };
 
+document.querySelectorAll('#pageNav .chip').forEach(c=>c.onclick=()=>{
+  document.querySelectorAll('#pageNav .chip').forEach(x=>x.classList.toggle('on',x===c));
+  document.querySelectorAll('[data-page-panel]').forEach(p=>p.style.display=p.dataset.pagePanel===c.dataset.page?'':'none');
+  window.scrollTo({top:0});
+});
 loadStatus();loadList();loadRecycle();loadSchedule();
 </script>
 </body>
